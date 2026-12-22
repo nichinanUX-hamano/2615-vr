@@ -2,7 +2,7 @@ import {link,mark,beginLink} from './link-mode.js'
 import * as T from 'three'
 
 // The controls and input rays share local-floor coordinates under the same rig.
-export async function setupXR({r,scene,cam,animate,rig,originOffset,move,change,restore,select,points}){
+export async function setupXR({r,scene,cam,animate,rig,originOffset,move,change,loadPlan,restore,select,points}){
  let linkSpace=null
  const space=()=>linkSpace||r.xr.getReferenceSpace()
  const button=document.querySelector('#vr'),hint=document.querySelector('small')
@@ -16,11 +16,11 @@ export async function setupXR({r,scene,cam,animate,rig,originOffset,move,change,
  const params=new URLSearchParams(location.search)
  r.xr.setReferenceSpaceType('local-floor')
  r.xr.setFramebufferScaleFactor(params.get('quality')==='low'?.66:.85)
- const cv=document.createElement('canvas');cv.width=1280;cv.height=568
+ const cv=document.createElement('canvas');cv.width=1280;cv.height=710
  const ctx=cv.getContext('2d'),map=new T.CanvasTexture(cv);map.colorSpace=T.SRGBColorSpace
  map.minFilter=T.LinearFilter;map.generateMipmaps=false
  const overlay={depthTest:false,depthWrite:false,transparent:true,toneMapped:false}
- const panel=new T.Mesh(new T.PlaneGeometry(1.12,.497),new T.MeshBasicMaterial({...overlay,map}))
+ const panel=new T.Mesh(new T.PlaneGeometry(1.12,.62125),new T.MeshBasicMaterial({...overlay,map}))
  rig.add(panel);panel.renderOrder=101;panel.visible=false
  const ray=new T.Raycaster(),origin=new T.Vector3(),dir=new T.Vector3(),q=new T.Quaternion()
  const beam=new T.Line(new T.BufferGeometry().setFromPoints([new T.Vector3(),new T.Vector3(0,0,-1)]),new T.LineBasicMaterial({...overlay,color:0xffdfbb,opacity:.84}))
@@ -31,21 +31,24 @@ export async function setupXR({r,scene,cam,animate,rig,originOffset,move,change,
  items.push([42,305,228,96,'昼'],[284,305,228,96,'夜'],[680,305,256,96,'閉じる'],[951,305,287,96,'VRを終了'])
  let session=null,opening=false,hover=-1,menu=false,anchor=false,first=true,last=0,count=0,fps='',frames=0
  const body=document.body
+ const ids=['A','B','C']
+ ;['A　ナチュラル','B　インダストリアル','C　和モダン'].forEach((name,i)=>items.push([42+405*i,434,383,103,name]))
+ document.addEventListener('planstatus',()=>{if(menu)draw()})
  function draw(){
-  ctx.clearRect(0,0,1280,568)
+  ctx.clearRect(0,0,1280,710)
   function fill(x,y,w,h,c){ctx.fillStyle=c;ctx.beginPath();ctx.roundRect(x,y,w,h,28);ctx.fill()}
   function text(str,x,y,size,color,align='center'){
    ctx.fillStyle=color;ctx.font='600 '+size+'px system-ui,sans-serif';ctx.textAlign=align;ctx.textBaseline='middle';ctx.fillText(str,x,y)
   }
-  fill(0,0,1280,568,'rgba(31,29,26,.97)')
-  text('LIXIL    /    A   海辺のLDK',48,84,44,'#fff3e4','left')
+  fill(0,0,1280,710,'rgba(31,29,26,.97)')
+  text('LIXIL    /    '+(body.dataset.plan||'')+'   海辺のLDK',48,84,44,'#fff3e4','left')
   text(fps,1224,84,32,'#decbb6','right')
   items.forEach(([x,y,w,h,name],i)=>{
-   const on=i===select.selectedIndex||i===(body.dataset.time==='day'?5:6)
+   const on=(i>=9&&ids[i-9]===body.dataset.plan)||i===select.selectedIndex||i===(body.dataset.time==='day'?5:6)
    fill(x,y,w,h,i===hover?'#f5ac65':on?'#fff3e4':'#494640')
    text(name,x+w/2,y+h/2,35,on||i===hover?'#35261b':'#fff')
   })
-  text('トリガーで決定     ・     グリップで閉じる',640,487,32,'#decbb6')
+  text(body.dataset.loading?body.dataset.loading+'案を読み込んでいます…':body.dataset.error?'読み込み失敗　再度選択してください':'トリガーで決定     ・     グリップで閉じる',640,614,32,'#decbb6')
   map.needsUpdate=true
  }
  function toggle(open){
@@ -67,7 +70,7 @@ export async function setupXR({r,scene,cam,animate,rig,originOffset,move,change,
   if(!hit)return -1
   beam.visible=dot.visible=true;beam.position.copy(origin);beam.quaternion.copy(q);beam.scale.z=hit.distance
   dot.position.copy(origin).addScaledVector(dir,hit.distance)
-  const x=hit.uv.x*1280,y=(1-hit.uv.y)*568
+  const x=hit.uv.x*1280,y=(1-hit.uv.y)*710
   return items.findIndex(([a,b,w,h])=>x>=a&&x<=a+w&&y>=b&&y<=b+h)
  }
  function choose(e){
@@ -78,6 +81,7 @@ export async function setupXR({r,scene,cam,animate,rig,originOffset,move,change,
   }
   const k=aim(e.frame,e.inputSource)
   if(k<0)return
+  if(k>=9){loadPlan(ids[k-9]);return}
   if(k<5)move(k)
   else if(k<7)change(k===6)
   else if(k===8)session.end().catch(()=>toggle(true))
@@ -95,7 +99,7 @@ export async function setupXR({r,scene,cam,animate,rig,originOffset,move,change,
   }
   if(anchor){
    dir.set(0,0,-1).applyQuaternion(pose.transform.orientation);dir.y=0;dir.normalize()
-   panel.position.copy(head).addScaledVector(dir,1.36);panel.position.y-=.2
+   panel.position.copy(head).addScaledVector(dir,1.36);panel.position.y-=.262125
    panel.quaternion.setFromUnitVectors(new T.Vector3(0,0,1),dir.negate())
    panel.visible=true;anchor=false
   }

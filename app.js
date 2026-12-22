@@ -2,7 +2,7 @@ import {link,mark,beginLink} from './link-mode.js'
 import {setupXR} from './xr.js'
 import {sewing} from './sewing.js'
 import * as T from 'three'
-import {GLTFLoader} from './lib/GLTFLoader.js'
+import {planManager,finishMaterial} from './plans.js'
 const $=id=>document.getElementById(id), select=document.querySelector('select')
 const r=new T.WebGLRenderer({antialias:!link}), scene=new T.Scene(),cam=new T.PerspectiveCamera(55,1,.025,90),rig=new T.Group()
 r.xr.enabled=!link
@@ -32,15 +32,11 @@ canvas.onpointerdown=e=>canvas.setPointerCapture(e.pointerId)
 canvas.onpointermove=e=>{if(canvas.hasPointerCapture(e.pointerId)){yaw+=e.movementX*.004;pitch=T.MathUtils.clamp(pitch+e.movementY*.004,-1.45,1.45);look()}}
 async function start(){
  const loader=new T.TextureLoader()
- const [model,sky,bay,...maps]=await Promise.all([new GLTFLoader().loadAsync('A.glb'),...['sea.jpg','bay.png','giRoom1.png','giRoom2.png','giFurniture1.png','giFurniture2.png'].map(x=>loader.loadAsync(link&&x.startsWith("gi")?"link/"+x.replace(".png",".jpg"):x))])
- for(const m of maps){
- if(!link){const c=document.createElement('canvas');c.width=m.image.width;c.height=m.image.height
- const ctx=c.getContext('2d');ctx.filter=m.image.width===2048?'blur(.85px)':'blur(.66px)'
- ctx.drawImage(m.image,0,0);m.image=c}
- m.flipY=false;m.channel=1;m.colorSpace=T.SRGBColorSpace}
+ const [sky,bay]=await Promise.all(['sea.jpg','bay.png'].map(url=>loader.loadAsync(url)))
+ let active='',maps=[],surfaces=[]
  sky.colorSpace=T.SRGBColorSpace
  const dome=new T.Mesh(new T.SphereGeometry(55,64,32),new T.MeshBasicMaterial({map:sky,side:T.BackSide}))
- dome.scale.x=-1;dome.rotation.y=.76;scene.add(dome,model.scene)
+ dome.scale.x=-1;dome.rotation.y=.76;scene.add(dome)
  // Same curved plate, framing and UVs as the Cycles camera.
  const vista=new T.PlaneGeometry(1,1,96,1)
  const pos=vista.attributes.position,uv=vista.attributes.uv
@@ -51,7 +47,7 @@ async function start(){
  bay.colorSpace=T.SRGBColorSpace;bay.repeat.y=.484
  scene.add(new T.Mesh(vista,new T.MeshBasicMaterial({map:bay,side:T.DoubleSide})))
  const tv=bay.clone();tv.repeat.set(.47,.27);tv.offset.set(.48,.32)
- const surfaces=[],light={value:1}
+ const light={value:1}
  const strip=document.createElement('canvas');strip.width=512;strip.height=256
  const metal=strip.getContext('2d'),grad=metal.createLinearGradient(0,0,0,256)
  ;['#bfa58c','#423d39','#ffe8ca','#bda68f','#392f28','#251e1a','#ede5dc','#796d63','#302927'].forEach((c,i)=>grad.addColorStop(i/8,c))
@@ -117,11 +113,19 @@ async function start(){
  const fabric=new T.DataTexture(pixels,side,side)
  fabric.wrapS=fabric.wrapT=T.RepeatWrapping;fabric.repeat.set(7.25,7.25);fabric.anisotropy=4
  fabric.generateMipmaps=true;fabric.minFilter=T.LinearMipmapLinearFilter;fabric.magFilter=T.LinearFilter;fabric.needsUpdate=true
+ function prepare({id,model,textures,surfaces}){
  model.scene.traverse(o=>{
  if(!o.isMesh)return
  const old=o.material,n=old.name,group=o.parent.name
  const mat=o.material=new T.MeshBasicMaterial({color:old.color,map:old.map,side:T.DoubleSide})
- if(old.map)old.map.anisotropy=4
+ if(old.map){textures.add(old.map);old.map.anisotropy=4}
+ old.dispose()
+ finishMaterial(n,mat,light)
+ if(n==='Bronze'&&id==='B'){
+  mat.envMap=env;mat.combine=T.AddOperation;mat.reflectivity=.19
+  mat.color.set(0x201c19)
+ }
+ if(n==='Nickel'&&id==='B')mat.color.set(0x44403b)
  if(['Linen','Wool','Taupe'].includes(n)){mat.map=fabric
  const geo=o.geometry,uv=geo.attributes.uv,cols=[]
  for(let i=0;i<uv.count;i++){
@@ -190,39 +194,52 @@ async function start(){
  if(n==='Screen'){const geo=o.geometry,p=geo.attributes.position;geo.computeBoundingBox();const min=geo.boundingBox.min,max=geo.boundingBox.max;for(let k=0;k<p.count;k++)geo.attributes.uv.setXY(k,(p.getZ(k)-min.z)/(max.z-min.z),(p.getY(k)-min.y)/(max.y-min.y));mat.map=tv;mat.color.set(0x91919d)}
  surfaces.push({mat,group,n,color:mat.color.clone()})
  })
+ }
  // Small additive lamp halos, depth-tested against the interior.
  const spriteCanvas=document.createElement('canvas');spriteCanvas.width=spriteCanvas.height=96
  const brush=spriteCanvas.getContext('2d'),halo=brush.createRadialGradient(48,48,0,48,48,48)
  halo.addColorStop(0,'rgba(255,195,124,.88)');halo.addColorStop(.23,'rgba(255,157,63,.31)');halo.addColorStop(1,'rgba(244,143,53,0)')
  brush.fillStyle=halo;brush.fillRect(0,0,96,96)
  const haze=new T.SpriteMaterial({map:new T.CanvasTexture(spriteCanvas),blending:T.AdditiveBlending,depthWrite:false,transparent:true})
+ const lamps=[]
  for(const [x,y,z,w] of [[-1.91,1.59,-3.12,.53],[-1.91,1.59,-3.86,.53],[-1.91,1.59,-4.6,.53],[3.526,.67,-5.09,.84]]){
- const lamp=new T.Sprite(haze);lamp.position.set(x,y,z);lamp.scale.setScalar(w);scene.add(lamp)
+ const lamp=new T.Sprite(haze);lamp.position.set(x,y,z);lamp.scale.setScalar(w);scene.add(lamp);lamps.push(lamp)
  }
  function change(value){
  haze.opacity=value?.91:.53
+ lamps[3].position.set(...(active==='C'?[3.081,.353,-5.257]:[3.526,.67,-5.09]))
+ for(let i=0;i<3;i++)lamps[i].visible=active!=='B' 
  night=value;light.value=night?.22:1;tv.offset.y=night?.064:.564
  $('day').setAttribute('aria-pressed',!night);$('night').setAttribute('aria-pressed',night)
  bay.offset.y=night?.006:.506;dome.material.color.set(night?0x405786:0xffffff)
  for(const {mat,group,n,color} of surfaces){
+ if(n==='Lattice'){mat.color.set(night?0xffc474:0xffe4ac);continue}
+ if(n==='Bronze'&&active==='B')mat.reflectivity=night?.11:.22
  if(group!=='Details'){
- if(n==='Oak')mat.color.setRGB(1.08,1.24,1.39)
- if(n==='Floor')mat.color.setRGB(1.03,1.29,1.58)
+ if(n==='Oak')mat.color.setRGB(...(active==='B'?[.49,.49,.52]:active==='C'?[1.17,1.22,1.12]:[1.08,1.24,1.39]))
+ if(n==='Floor')mat.color.setRGB(...(active==='B'?[.69,.91,1.17]:active==='C'?[1.06,1.21,1.26]:[1.03,1.29,1.58]))
  mat.lightMap=maps[(group==='Room'?0:2)+Number(night)]
  mat.lightMapIntensity=night?3.35:5.08
- if(n==='Oak')mat.lightMapIntensity*=.85
+ if(n==='Oak')mat.lightMapIntensity*=active==='C'?.99:.85
+ if(n==='Leather')mat.lightMapIntensity*=night?1.46:1.18
+ if(n==='Concrete')mat.lightMapIntensity*=night?1.34:1.16
  if(n==='Quartz')mat.lightMapIntensity*=1.31
- }else if(n==='Nickel')mat.reflectivity=night?.53:.92;else if(n!=='Glow')mat.color.copy(color).multiplyScalar(night?.38:1)
+ }else if(n==='Nickel')mat.reflectivity=active==='B'?(night?.29:.48):(night?.53:.92);else if(n!=='Glow')mat.color.copy(color).multiplyScalar(night?.38:1)
  }
  document.body.dataset.time=night?'night':'day'
  }
- change(false);$('day').onclick=()=>change(false);$('night').onclick=()=>change(true)
- $('info').hidden=true
+ const loadPlan=planManager(scene,prepare,bundle=>{
+  active=bundle.id;maps=bundle.maps;surfaces=bundle.surfaces;change(night)
+ })
+ const initial=new URLSearchParams(location.search).get('plan')?.toUpperCase()
+ await loadPlan(['B','C'].includes(initial)?initial:'A')
+ $('day').onclick=()=>change(false);$('night').onclick=()=>change(true)
+ if(active)$('info').hidden=true
  let tick
  function animate(time,frame){tick?.(time,frame);r.render(scene,cam)}
  r.setAnimationLoop(animate)
  mark('ready')
- tick=await setupXR({r,scene,cam,animate,rig,originOffset,move,change,select,points,restore:()=>{originOffset.set(0,0,0);move(view);resize()}})
+ tick=await setupXR({r,scene,cam,animate,rig,originOffset,move,change,loadPlan,select,points,restore:()=>{originOffset.set(0,0,0);move(view);resize()}})
 }
 start().catch(e=>{$('info').textContent='読み込みに失敗しました。'+e.message;console.error(e)})
 
